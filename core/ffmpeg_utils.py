@@ -1,6 +1,7 @@
 import os
 import re
 import subprocess
+import sys
 import tempfile
 import random
 import imageio_ffmpeg
@@ -12,6 +13,7 @@ FFMPEG_BIN = imageio_ffmpeg.get_ffmpeg_exe()
 os.environ["PATH"] = os.path.dirname(FFMPEG_BIN) + os.pathsep + os.environ.get("PATH", "")
 
 # Patch subprocess.Popen (dạng subclass để không làm hỏng asyncio.windows_utils)
+# Tự động ẩn hoàn toàn cửa sổ đen CMD khi gọi FFmpeg/Whisper trên Windows
 _OrigPopen = subprocess.Popen
 
 
@@ -21,6 +23,13 @@ class _PatchedPopen(_OrigPopen):
             cmd = args[0]
             if isinstance(cmd, str) and cmd.lower() in ("ffmpeg", "ffmpeg.exe"):
                 args = [FFMPEG_BIN, *list(args)[1:]]
+        if sys.platform == "win32":
+            kwargs["creationflags"] = kwargs.get("creationflags", 0) | subprocess.CREATE_NO_WINDOW
+            if "startupinfo" not in kwargs or kwargs["startupinfo"] is None:
+                si = subprocess.STARTUPINFO()
+                si.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+                si.wShowWindow = subprocess.SW_HIDE
+                kwargs["startupinfo"] = si
         super().__init__(args, *pargs, **kwargs)
 
 
