@@ -24,7 +24,7 @@ def parse_version(ver_str):
 
 
 DEFAULT_UPDATE_URL = (
-    "https://raw.githubusercontent.com/ghoangh773-wq/auto-cat-gep-nhac-quyet/main/version.json"
+    "https://api.github.com/repos/ghoangh773-wq/auto-cat-gep-nhac-quyet/releases/latest"
 )
 
 
