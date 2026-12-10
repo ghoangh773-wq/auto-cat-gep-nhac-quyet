@@ -120,6 +120,8 @@ class CutMergeTab:
         self.stop_queue_requested = False
         self._loading_snapshot = False
         self._suppress_queue_select = False
+        self._current_ai_event = None
+        self._current_ai_items = None
 
         self._build_ui()
 
@@ -1088,19 +1090,22 @@ class CutMergeTab:
             if not auto:
                 return messagebox.showwarning("Chưa có video", "Hãy tải các video vào Khung 1 trước!")
             return
-        if self.app.is_processing:
-            return
+        batch_event = threading.Event()
+        items_snapshot = list(self.video_items)
+        self._current_ai_event = batch_event
+        self._current_ai_items = items_snapshot
         self.btn_ai_classify.configure(state="disabled", text="⏳ Đang phân tích...")
 
         def _worker():
-            total = len(self.video_items)
+            total = len(items_snapshot)
             n_aroll = 0
             n_broll = 0
             try:
-                for idx, it in enumerate(self.video_items):
-                    self.app.update_status(
-                        f"🤖 AI đang phân tích ({idx+1}/{total}): {it['name']}...", "#A78BFA"
-                    )
+                for idx, it in enumerate(items_snapshot):
+                    if not self.app.is_processing:
+                        self.app.update_status(
+                            f"🤖 AI đang phân tích ({idx+1}/{total}): {it['name']}...", "#A78BFA"
+                        )
                     role, _reason, self.app.whisper_cache = classify_video_clip(
                         it["path"], whisper_cache=self.app.whisper_cache
                     )
@@ -1111,28 +1116,38 @@ class CutMergeTab:
                     else:
                         it["muted"] = False
                         n_aroll += 1
-                    self.app.update_progress(((idx + 1) / total) * 100.0)
+                    if not self.app.is_processing:
+                        self.app.update_progress(((idx + 1) / total) * 100.0)
 
                 def _finish_ui():
-                    self._sort_clips_by_flow_mode()
-                    self._auto_sync_custom_queue_item()
-                    self.btn_ai_classify.configure(state="normal", text="🤖 AI Phân Loại")
-                    self.app.update_status(
-                        f"✅ Đã phân loại xong: {n_aroll} Người nói • {n_broll} Sản phẩm",
-                        "#10B981",
-                    )
+                    if self.video_items and any(x in self.video_items for x in items_snapshot):
+                        self._sort_clips_by_flow_mode()
+                        self._auto_sync_custom_queue_item()
+                    if self._current_ai_event is batch_event:
+                        self.btn_ai_classify.configure(state="normal", text="🤖 AI Phân Loại")
+                    if not self.app.is_processing:
+                        self.app.update_status(
+                            f"✅ Đã phân loại xong: {n_aroll} Người nói • {n_broll} Sản phẩm",
+                            "#10B981",
+                        )
 
                 self.app.root.after(0, _finish_ui)
             except Exception as ex:
                 self.app.root.after(
                     0,
                     lambda: (
-                        self.btn_ai_classify.configure(state="normal", text="🤖 AI Phân Loại"),
-                        self.app.update_status(f"Lỗi phân loại: {ex}", "#EF4444"),
+                        self.btn_ai_classify.configure(state="normal", text="🤖 AI Phân Loại")
+                        if self._current_ai_event is batch_event
+                        else None,
+                        self.app.update_status(f"Lỗi phân loại: {ex}", "#EF4444")
+                        if not self.app.is_processing
+                        else None,
                     ),
                 )
+            finally:
+                batch_event.set()
 
-        self.app.start_thread(_worker)
+        threading.Thread(target=_worker, daemon=True).start()
 
     def _assign_role_to_selected_clips(self, role_label):
         role_key = ROLE_LABEL_TO_KEY.get(role_label, "auto")
@@ -1237,7 +1252,7 @@ class CutMergeTab:
         if was_empty and self.video_items:
             f0 = self.video_items[0]
             self.preview_panel.load_video_frame(f0["path"], f0["duration"], is_muted=f0["muted"])
-        if self.var_smart_flow.get() and not self.app.is_processing:
+        if self.var_smart_flow.get():
             self.trigger_ai_classify_clips(auto=True)
 
     def add_video_folder(self):
@@ -1258,7 +1273,7 @@ class CutMergeTab:
         if was_empty and self.video_items:
             f0 = self.video_items[0]
             self.preview_panel.load_video_frame(f0["path"], f0["duration"], is_muted=f0["muted"])
-        if self.var_smart_flow.get() and not self.app.is_processing:
+        if self.var_smart_flow.get():
             self.trigger_ai_classify_clips(auto=True)
 
     def _on_video_tree_press(self, event):
@@ -1737,6 +1752,7 @@ class CutMergeTab:
             "batch_single" if camp_mode == "Xuất rời" else "single"
         )
 
+        waiting_ai = self._current_ai_event is not None and not self._current_ai_event.is_set()
         self.render_queue.append(
             {
                 "id": generate_uid(),
@@ -1747,6 +1763,9 @@ class CutMergeTab:
                 "config": copy.deepcopy(snap),
                 "status": "pending",
                 "error_msg": "",
+                "ai_event": self._current_ai_event if waiting_ai else None,
+                "ai_source_items": list(self.video_items) if waiting_ai else None,
+                "flow_mode": self.combo_flow_mode.get() if self.var_smart_flow.get() else "",
             }
         )
 
@@ -2030,6 +2049,49 @@ class CutMergeTab:
             q_item["status"] = "running"
             q_item["pct"] = 0.0
             q_item["error_msg"] = ""
+            ai_evt = q_item.get("ai_event")
+            if ai_evt is not None and not ai_evt.is_set():
+                self.app.root.after(
+                    0,
+                    lambda t=q_item["title"]: (
+                        self.lbl_active_camp_pct.configure(
+                            text=f"🤖 Đang đợi AI phân loại: {t}...", text_color="#A78BFA"
+                        ),
+                        self.app.update_status(
+                            f"⏳ Đang đợi AI phân loại xong cho '{t}' rồi mới ghép...", "#A78BFA"
+                        ),
+                    ),
+                )
+                ai_evt.wait()
+                if self.stop_queue_requested:
+                    q_item["status"] = "pending"
+                    break
+            src_items = q_item.get("ai_source_items")
+            if src_items:
+                role_map = {
+                    it["path"]: (it.get("role", "aroll"), it.get("muted", False))
+                    for it in src_items
+                }
+                for c in q_item["clips"]:
+                    if c["path"] in role_map:
+                        c["role"], c["muted"] = role_map[c["path"]]
+                flow_mode = q_item.get("flow_mode", "")
+                arolls = [c for c in q_item["clips"] if c.get("role") == "aroll"]
+                brolls = [c for c in q_item["clips"] if c.get("role") != "aroll"]
+                if "Sản phẩm → Người nói" in flow_mode:
+                    q_item["clips"] = brolls + arolls
+                elif "Xen kẽ" in flow_mode:
+                    merged = []
+                    for i in range(max(len(arolls), len(brolls))):
+                        if i < len(arolls):
+                            merged.append(arolls[i])
+                        if i < len(brolls):
+                            merged.append(brolls[i])
+                    q_item["clips"] = merged
+                elif flow_mode:
+                    q_item["clips"] = arolls + brolls
+                q_item["ai_source_items"] = None
+                q_item["ai_event"] = None
             self.app.root.after(0, lambda idx=next_idx: self._refresh_queue_tree(keep_idx=idx))
             self.app.root.after(
                 0,
