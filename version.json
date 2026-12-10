@@ -1,5 +1,5 @@
 {
   "version": "2.5.0",
   "changelog": "Phiên bản v2.5.0:\n- Giao diện CapCut Dark Studio co giãn chuẩn trên mọi Laptop/PC\n- Xem trước Play/Pause đồng bộ âm thanh thực, kéo-thả Text & Việt Sub\n- Tốc độ 1.0x..2.0x, hiệu ứng chuyển cảnh xfade, lọc khoảng lặng & khử ồn\n- Hàng chờ Chiến dịch liên tục với % tiến độ & tự động bỏ qua lỗi\n- Tự động kiểm tra bản cập nhật mới",
-  "download_url": ""
+  "download_url": "https://github.com/ghoangh773-wq/auto-cat-gep-nhac-quyet/archive/refs/heads/main.zip"
 }

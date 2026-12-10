@@ -23,9 +23,14 @@ def parse_version(ver_str):
     return tuple(int(n) for n in nums)
 
 
+DEFAULT_UPDATE_URL = (
+    "https://raw.githubusercontent.com/ghoangh773-wq/auto-cat-gep-nhac-quyet/main/version.json"
+)
+
+
 def load_update_config():
     default_cfg = {
-        "update_url": "",
+        "update_url": DEFAULT_UPDATE_URL,
         "auto_check": True,
     }
     if os.path.exists(UPDATE_CONFIG_PATH):
