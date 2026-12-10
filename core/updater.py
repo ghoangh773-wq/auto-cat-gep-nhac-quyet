@@ -13,7 +13,7 @@ def _get_ssl_context():
 
 from core.ffmpeg_utils import generate_uid, safe_cleanup, t_file
 
-APP_VERSION = "2.7.0"
+APP_VERSION = "2.8.0"
 if getattr(sys, "frozen", False):
     APP_DIR = os.path.dirname(sys.executable)
 else:
