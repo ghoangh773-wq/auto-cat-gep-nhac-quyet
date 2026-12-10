@@ -1,0 +1,177 @@
+import json
+import os
+import re
+import shutil
+import sys
+import urllib.request
+import zipfile
+
+from core.ffmpeg_utils import generate_uid, safe_cleanup, t_file
+
+APP_VERSION = "2.5.0"
+if getattr(sys, "frozen", False):
+    APP_DIR = os.path.dirname(sys.executable)
+else:
+    APP_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+UPDATE_CONFIG_PATH = os.path.join(APP_DIR, "update_config.json")
+
+
+def parse_version(ver_str):
+    nums = re.findall(r"\d+", str(ver_str or "0"))
+    if not nums:
+        return (0,)
+    return tuple(int(n) for n in nums)
+
+
+def load_update_config():
+    default_cfg = {
+        "update_url": "",
+        "auto_check": True,
+    }
+    if os.path.exists(UPDATE_CONFIG_PATH):
+        try:
+            with open(UPDATE_CONFIG_PATH, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            if isinstance(data, dict):
+                default_cfg.update(data)
+        except Exception:
+            pass
+    return default_cfg
+
+
+def save_update_config(cfg):
+    with open(UPDATE_CONFIG_PATH, "w", encoding="utf-8") as f:
+        json.dump(cfg, f, ensure_ascii=False, indent=2)
+
+
+def _fetch_json_from_source(source):
+    source = str(source).strip()
+    if os.path.exists(source):
+        with open(source, "r", encoding="utf-8-sig") as f:
+            return json.load(f)
+    req = urllib.request.Request(
+        source,
+        headers={"User-Agent": f"AutoVideoEditorPro/{APP_VERSION}"},
+    )
+    with urllib.request.urlopen(req, timeout=8) as resp:
+        raw = resp.read().decode("utf-8-sig")
+    return json.loads(raw)
+
+
+def check_for_updates(custom_url=None):
+    """
+    Kiểm tra bản cập nhật mới từ JSON manifest hoặc GitHub Releases API (hoặc file JSON nội bộ).
+    Trả về dict:
+      - status: 'update_available' | 'up_to_date' | 'no_url' | 'error'
+    """
+    cfg = load_update_config()
+    url = (custom_url if custom_url is not None else cfg.get("update_url", "")).strip()
+    if not url:
+        return {
+            "status": "no_url",
+            "current_version": APP_VERSION,
+            "message": "Chưa cấu hình Link hoặc File kiểm tra cập nhật.",
+        }
+
+    try:
+        data = _fetch_json_from_source(url)
+        # Hỗ trợ chuẩn manifest đơn giản lẫn GitHub Releases API
+        latest_ver = str(data.get("version") or data.get("tag_name") or "").strip()
+        if not latest_ver:
+            raise ValueError("File cập nhật không có trường 'version'.")
+
+        changelog = str(data.get("changelog") or data.get("body") or "Cải thiện hiệu năng và sửa lỗi.").strip()
+        download_url = str(data.get("download_url") or "").strip()
+        if not download_url and isinstance(data.get("assets"), list) and data["assets"]:
+            download_url = str(data["assets"][0].get("browser_download_url", "")).strip()
+        if not download_url:
+            download_url = str(data.get("zipball_url") or "").strip()
+
+        if parse_version(latest_ver) > parse_version(APP_VERSION):
+            return {
+                "status": "update_available",
+                "current_version": APP_VERSION,
+                "latest_version": latest_ver.lstrip("vV"),
+                "changelog": changelog,
+                "download_url": download_url,
+            }
+        return {
+            "status": "up_to_date",
+            "current_version": APP_VERSION,
+            "latest_version": latest_ver.lstrip("vV"),
+        }
+    except Exception as ex:
+        return {
+            "status": "error",
+            "current_version": APP_VERSION,
+            "message": str(ex),
+        }
+
+
+def download_and_apply_update(download_url, progress_cb=None):
+    """
+    Tải gói cập nhật (.zip) và giải nén ghi đè vào thư mục ứng dụng.
+    Giữ nguyên update_config.json của người dùng.
+    """
+    if not download_url:
+        raise ValueError("Bản cập nhật chưa có đường dẫn tải file (.zip)!")
+
+    uid = generate_uid()
+    zip_path = t_file(f"update_{uid}.zip")
+    extract_dir = t_file(f"update_ext_{uid}")
+
+    try:
+        if os.path.exists(download_url):
+            shutil.copy2(download_url, zip_path)
+            if progress_cb:
+                progress_cb(50.0)
+        else:
+            req = urllib.request.Request(
+                download_url,
+                headers={"User-Agent": f"AutoVideoEditorPro/{APP_VERSION}"},
+            )
+            with urllib.request.urlopen(req, timeout=30) as resp:
+                total = int(resp.headers.get("Content-Length") or 0)
+                downloaded = 0
+                with open(zip_path, "wb") as out_f:
+                    while True:
+                        chunk = resp.read(65536)
+                        if not chunk:
+                            break
+                        out_f.write(chunk)
+                        downloaded += len(chunk)
+                        if progress_cb and total > 0:
+                            progress_cb(min(70.0, (downloaded / total) * 70.0))
+
+        os.makedirs(extract_dir, exist_ok=True)
+        with zipfile.ZipFile(zip_path, "r") as zf:
+            zf.extractall(extract_dir)
+
+        # Nếu zip có 1 thư mục gốc bọc ngoài (như GitHub zipball) thì đi vào thư mục đó
+        entries = os.listdir(extract_dir)
+        src_root = extract_dir
+        if len(entries) == 1 and os.path.isdir(os.path.join(extract_dir, entries[0])):
+            src_root = os.path.join(extract_dir, entries[0])
+
+        for root_dir, _, files in os.walk(src_root):
+            rel_dir = os.path.relpath(root_dir, src_root)
+            dst_dir = APP_DIR if rel_dir == "." else os.path.join(APP_DIR, rel_dir)
+            os.makedirs(dst_dir, exist_ok=True)
+            for fname in files:
+                if fname == "update_config.json":
+                    continue
+                shutil.copy2(os.path.join(root_dir, fname), os.path.join(dst_dir, fname))
+
+        if progress_cb:
+            progress_cb(100.0)
+        return True
+    finally:
+        safe_cleanup([zip_path])
+        shutil.rmtree(extract_dir, ignore_errors=True)
+
+
+def restart_application():
+    if getattr(sys, "frozen", False):
+        os.execl(sys.executable, sys.executable)
+    else:
+        os.execl(sys.executable, sys.executable, *sys.argv)

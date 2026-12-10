@@ -1,0 +1,9 @@
+customtkinter>=5.2.0
+pillow>=10.0.0
+opencv-python>=4.8.0
+numpy>=1.26.0
+scipy>=1.11.0
+imageio-ffmpeg>=0.5.1
+openai-whisper
+deep-translator>=1.11.4
+pyinstaller>=6.0.0

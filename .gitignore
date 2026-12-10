@@ -1,0 +1,25 @@
+# Python & Build
+__pycache__/
+*.py[cod]
+*$py.class
+build/
+dist/
+*.spec
+*.rar
+*.zip
+Quy trình đã đóng gói/
+
+# Media files (không đẩy video/nhạc nặng lên Git)
+*.MOV
+*.mov
+*.mp4
+*.avi
+*.mkv
+*.mp3
+*.wav
+*.m4a
+
+# Local config
+update_config.json
+.vscode/
+.idea/
