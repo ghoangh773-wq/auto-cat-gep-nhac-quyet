@@ -130,6 +130,8 @@ def get_media_info(file_path):
         if vid_m:
             w, h = int(vid_m.group(1)), int(vid_m.group(2))
             rot_m = re.search(r"rotation of\s*([-+]?\d+(?:\.\d+)?)\s*degrees", stderr)
+            if not rot_m:
+                rot_m = re.search(r"rotate\s*:\s*([-+]?\d+(?:\.\d+)?)", stderr)
             if rot_m:
                 angle = abs(int(round(float(rot_m.group(1))))) % 360
                 if angle in (90, 270):
