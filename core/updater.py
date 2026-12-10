@@ -9,11 +9,7 @@ import zipfile
 
 
 def _get_ssl_context():
-    try:
-        import certifi
-        return ssl.create_default_context(cafile=certifi.where())
-    except Exception:
-        return ssl._create_unverified_context()
+    return ssl._create_unverified_context()
 
 from core.ffmpeg_utils import generate_uid, safe_cleanup, t_file
 
