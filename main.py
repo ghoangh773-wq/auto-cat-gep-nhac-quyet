@@ -256,9 +256,17 @@ class VideoEditorApp:
         tb.insert("1.0", info.get("changelog", ""))
         tb.configure(state="disabled")
 
-        pbar = ctk.CTkProgressBar(win, height=8, fg_color="#252936", progress_color="#10B981")
+        lbl_dl_status = ctk.CTkLabel(
+            win,
+            text="Sẵn sàng cập nhật",
+            font=ctk.CTkFont(size=11),
+            text_color="#9CA3AF",
+        )
+        lbl_dl_status.pack(anchor="w", padx=18, pady=(2, 2))
+
+        pbar = ctk.CTkProgressBar(win, height=10, fg_color="#252936", progress_color="#10B981")
         pbar.set(0)
-        pbar.pack(fill="x", padx=18, pady=(4, 8))
+        pbar.pack(fill="x", padx=18, pady=(0, 8))
 
         btn_row = ctk.CTkFrame(win, fg_color="transparent")
         btn_row.pack(fill="x", padx=18, pady=(0, 14))
@@ -273,9 +281,18 @@ class VideoEditorApp:
 
             def _dl():
                 try:
+                    def _on_prog(p):
+                        def _ui():
+                            pbar.set(p / 100.0)
+                            if p < 85:
+                                lbl_dl_status.configure(text=f"⏳ Đang tải bản cập nhật... {int(p)}%", text_color="#38BDF8")
+                            else:
+                                lbl_dl_status.configure(text=f"📦 Đang giải nén & cài đặt... {int(p)}%", text_color="#10B981")
+                        self.root.after(0, _ui)
+
                     download_and_apply_update(
                         dl_url,
-                        progress_cb=lambda p: self.root.after(0, lambda v=p: pbar.set(v / 100.0)),
+                        progress_cb=_on_prog,
                     )
                     self.root.after(
                         0,
