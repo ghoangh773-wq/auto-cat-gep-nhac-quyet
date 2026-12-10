@@ -1,6 +1,11 @@
 import os
 import sys
 import threading
+
+if sys.stdout is None:
+    sys.stdout = open(os.devnull, "w", encoding="utf-8")
+if sys.stderr is None:
+    sys.stderr = open(os.devnull, "w", encoding="utf-8")
 import tkinter as tk
 from tkinter import filedialog, messagebox
 import customtkinter as ctk

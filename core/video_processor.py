@@ -31,11 +31,18 @@ from core.overlay_sub_utils import (
 )
 
 
+SILENCE_PRESETS = {
+    "Vừa": {"noise_db": -34.0, "min_silence_sec": 0.40, "padding_sec": 0.10},
+    "Sát": {"noise_db": -30.0, "min_silence_sec": 0.22, "padding_sec": 0.05},
+    "Cực sát": {"noise_db": -26.0, "min_silence_sec": 0.14, "padding_sec": 0.02},
+}
+
+
 def detect_speech_intervals(
     input_path,
-    noise_db=-35.0,
-    min_silence_sec=0.5,
-    padding_sec=0.12,
+    noise_db=-30.0,
+    min_silence_sec=0.22,
+    padding_sec=0.05,
 ):
     """Phát hiện các đoạn có âm thanh (loại bỏ khoảng lặng) bằng FFmpeg silencedetect."""
     info = get_media_info(input_path)
@@ -97,12 +104,13 @@ def detect_speech_intervals(
         return [], duration
 
     padded = []
+    merge_gap = 0.02 if padding_sec <= 0.06 else 0.05
     for s, e in raw_speech:
         ps = max(0.0, s - padding_sec)
         pe = min(duration, e + padding_sec)
         if pe - ps < 0.08:
             continue
-        if padded and ps <= padded[-1][1] + 0.05:
+        if padded and ps <= padded[-1][1] + merge_gap:
             padded[-1] = (padded[-1][0], max(padded[-1][1], pe))
         else:
             padded.append((ps, pe))
@@ -606,6 +614,93 @@ def split_video_fast(input_path, output_dir, base_prefix, segment_duration, stat
     return outputs
 
 
+def apply_broll_interleave(main_video_path, broll_paths, output_path):
+    """
+    Chèn các cảnh cận B-Roll xen kẽ lên trên video nói chính (A-Roll) tại các mốc thời gian đều nhau,
+    giữ nguyên 100% giọng nói xuyên suốt của A-Roll (L-Cut / J-Cut thông minh).
+    """
+    if not broll_paths:
+        shutil.copy2(main_video_path, output_path)
+        return output_path
+
+    main_dur = max(1.0, get_media_info(main_video_path)["duration"])
+    if main_dur < 3.5:
+        shutil.copy2(main_video_path, output_path)
+        return output_path
+
+    # Chừa ~2.2s đầu (Hook) và ~1.5s cuối (CTA) cho nhân vật nói chính
+    usable_start = min(2.2, main_dur * 0.2)
+    usable_end = max(usable_start + 1.0, main_dur - 1.2)
+    usable_span = usable_end - usable_start
+
+    slots = min(len(broll_paths), max(1, int(usable_span // 3.0)))
+    slot_step = usable_span / max(1, slots)
+
+    inputs = ["-i", main_video_path]
+    fc_parts = []
+    cur_v = "[0:v]"
+    used = 0
+
+    for i in range(slots):
+        bp = broll_paths[i]
+        bdur = get_media_info(bp)["duration"]
+        if bdur < 0.5:
+            continue
+        show_dur = min(bdur, min(2.8, slot_step * 0.55))
+        if show_dur < 0.5:
+            continue
+        t_start = usable_start + i * slot_step
+        t_end = min(usable_end, t_start + show_dur)
+        if t_end - t_start < 0.4:
+            continue
+
+        in_idx = len(inputs) // 2
+        inputs.extend(["-i", bp])
+        fc_parts.append(
+            f"[{in_idx}:v]trim=0:{show_dur:.3f},setpts=PTS-STARTPTS+{t_start:.3f}/TB[br{in_idx}]"
+        )
+        out_lbl = f"[vbr{in_idx}]"
+        fc_parts.append(
+            f"{cur_v}[br{in_idx}]overlay=0:0:enable='between(t,{t_start:.3f},{t_end:.3f})'{out_lbl}"
+        )
+        cur_v = out_lbl
+        used += 1
+
+    if used == 0:
+        shutil.copy2(main_video_path, output_path)
+        return output_path
+
+    fc_parts.append(f"{cur_v}format=yuv420p[v_final]")
+    cmd = [
+        FFMPEG_BIN,
+        "-y",
+        *inputs,
+        "-filter_complex",
+        ";".join(fc_parts),
+        "-map",
+        "[v_final]",
+        "-map",
+        "0:a?",
+        "-map_metadata",
+        "-1",
+        "-metadata:s:v:0",
+        "rotate=0",
+        "-pix_fmt",
+        "yuv420p",
+        "-c:v",
+        "libx264",
+        "-preset",
+        "ultrafast",
+        "-threads",
+        "0",
+        "-c:a",
+        "copy",
+        output_path,
+    ]
+    run_cmd(cmd)
+    return output_path
+
+
 def execute_render_job(
     job_config,
     whisper_cache=None,
@@ -671,6 +766,25 @@ def execute_render_job(
         transition_key = "fade"
     crossfade_sec = float(merge_cfg.get("fade_sec", 0.6))
     video_speed = float(job_config.get("speed", 1.0))
+    smart_flow = bool(job_config.get("smart_flow", True))
+    smart_flow_mode = job_config.get("smart_flow_mode", "speaker_first")
+
+    # Nếu bật Smart Flow ở chế độ Ghép: sắp xếp theo 1 trong 3 kịch bản thông minh
+    broll_entries = []
+    if is_merge and smart_flow and len(clips) > 1:
+        hooks = [c for c in clips if c.get("role") == "hook"]
+        arolls = [c for c in clips if c.get("role", "auto") in ("auto", "aroll")]
+        ctas = [c for c in clips if c.get("role") == "cta"]
+        brolls = [c for c in clips if c.get("role") == "broll"]
+        if smart_flow_mode == "speaker_first":
+            clips = hooks + arolls + brolls + ctas
+        elif smart_flow_mode == "product_first":
+            clips = hooks + brolls + arolls + ctas
+        else:
+            main_ordered = hooks + arolls + ctas
+            if main_ordered:
+                clips = main_ordered
+                broll_entries = brolls
 
     split_cfg = job_config.get("split_opts", {})
     split_on = bool(split_cfg.get("enabled", False)) and not is_merge
@@ -719,6 +833,11 @@ def execute_render_job(
             temp_files.append(norm_tmp)
 
             # Nếu chỉ có 1 clip và KHÔNG dùng AI VietSub sau khi ghép, có thể gắn luôn Text PNG ngay bước này
+            # Nếu clip được gắn nhãn Hook và đang để scale mặc định 100%, tự zoom nhẹ 108% tạo điểm nhấn
+            clip_scale = scale_pct
+            if smart_flow and clip_entry.get("role") == "hook" and abs(scale_pct - 100.0) < 1.0:
+                clip_scale = 108.0
+
             inline_png = text_png_path if (not is_merge and total_clips == 1 and not vsub_on) else None
             render_clip_to_layout(
                 working,
@@ -727,7 +846,7 @@ def execute_render_job(
                 canvas_h=canvas_h,
                 target_fps=30,
                 bg_color_hex=bg_color_hex,
-                scale_pct=scale_pct,
+                scale_pct=clip_scale,
                 norm_cx=norm_cx,
                 norm_cy=norm_cy,
                 force_mute=c_muted,
@@ -754,6 +873,33 @@ def execute_render_job(
             stage_vid = merged_tmp
         else:
             stage_vid = norm_clips[0]
+
+        # 3B. Chèn xen kẽ B-Roll thông minh lên trên A-Roll (giữ nguyên tiếng nói A-Roll)
+        if is_merge and smart_flow and broll_entries:
+            if status_cb:
+                status_cb(f"Đang xen kẽ {len(broll_entries)} cảnh cận B-Roll theo Smart Flow...", "orange")
+            norm_brolls = []
+            for bi, br in enumerate(broll_entries):
+                br_norm = t_file(f"job_broll_{uid}_{bi}.mp4")
+                temp_files.append(br_norm)
+                render_clip_to_layout(
+                    br["path"],
+                    br_norm,
+                    canvas_w=canvas_w,
+                    canvas_h=canvas_h,
+                    target_fps=30,
+                    bg_color_hex=bg_color_hex,
+                    scale_pct=scale_pct,
+                    norm_cx=norm_cx,
+                    norm_cy=norm_cy,
+                    force_mute=True,
+                    speed=video_speed,
+                )
+                norm_brolls.append(br_norm)
+            br_out = t_file(f"job_broll_mix_{uid}.mp4")
+            temp_files.append(br_out)
+            apply_broll_interleave(stage_vid, norm_brolls, br_out)
+            stage_vid = br_out
 
         if progress_cb:
             progress_cb(70.0)

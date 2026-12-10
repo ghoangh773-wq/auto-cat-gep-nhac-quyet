@@ -8,7 +8,7 @@ import zipfile
 
 from core.ffmpeg_utils import generate_uid, safe_cleanup, t_file
 
-APP_VERSION = "2.6.0"
+APP_VERSION = "2.7.0"
 if getattr(sys, "frozen", False):
     APP_DIR = os.path.dirname(sys.executable)
 else:

@@ -1,0 +1,58 @@
+{
+  "bán hàng": {
+    "aspect_name": "TikTok (9:16 - Dọc)",
+    "bg_color_name": "Đen",
+    "vid_scale_pct": 100.0,
+    "vid_cx": 0.5,
+    "vid_cy": 0.5,
+    "speed": 1.2,
+    "text_items": [],
+    "vietsub": {
+      "enabled": true,
+      "source": "ai",
+      "ai_mode": "vi_native",
+      "vmode_raw": "vi_native",
+      "whisper_model": "small",
+      "srt_text": "",
+      "fontsize_pct": 3.2,
+      "color_name": "Vàng",
+      "margin_v_pct": 8.0,
+      "bg_box": true
+    },
+    "silence": {
+      "enabled": true,
+      "level": "Sát",
+      "noise_db": -30.0,
+      "min_silence_sec": 0.22,
+      "padding_sec": 0.05
+    },
+    "smart_flow": true,
+    "smart_flow_mode": "speaker_first",
+    "denoise": {
+      "enabled": true,
+      "level": "medium",
+      "normalize_voice": true
+    },
+    "bgm": {
+      "enabled": false,
+      "music_folder": "",
+      "single_music_file": "",
+      "music_order": "random",
+      "keep_orig": true,
+      "orig_vol": 1.15,
+      "bgm_vol": 0.25,
+      "loop_bgm": true,
+      "fade_sec": 1.5
+    },
+    "merge_opts": {
+      "crossfade": true,
+      "transition": "slideleft",
+      "transition_label": "Trượt trái",
+      "fade_sec": 0.8
+    },
+    "split_opts": {
+      "enabled": false,
+      "segment_sec": 90.0
+    }
+  }
+}

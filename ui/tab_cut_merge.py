@@ -12,9 +12,31 @@ from core.ffmpeg_utils import (
     scan_audio_in_folder,
     scan_videos_in_folder,
 )
+from core.flow_presets import (
+    get_all_flow_preset_names,
+    get_flow_preset_data,
+    save_user_flow_preset,
+)
 from core.overlay_sub_utils import TEXT_COLOR_MAP, generate_vietsub_srt
-from core.video_processor import TRANSITION_PRESETS, execute_render_job
+from core.smart_classifier import classify_video_clip
+from core.video_processor import SILENCE_PRESETS, TRANSITION_PRESETS, execute_render_job
+
+FLOW_MODE_LABEL_TO_KEY = {
+    "🗣️ Người nói → Sản phẩm": "speaker_first",
+    "🎥 Sản phẩm → Người nói": "product_first",
+    "✨ Xen kẽ (L-Cut)": "interleave",
+}
+FLOW_MODE_KEY_TO_LABEL = {v: k for k, v in FLOW_MODE_LABEL_TO_KEY.items()}
 from ui.preview_and_dialogs import InteractivePreviewPanel, open_srt_editor_dialog
+
+ROLE_KEY_TO_LABEL = {
+    "auto": "Tự động",
+    "hook": "🔥 Hook",
+    "aroll": "🎙️ Nói chính",
+    "broll": "🎥 Cận cảnh",
+    "cta": "🎯 Kết CTA",
+}
+ROLE_LABEL_TO_KEY = {v: k for k, v in ROLE_KEY_TO_LABEL.items()}
 
 SPEED_SEG_TO_VAL = {"1.0x": 1.0, "1.2x": 1.2, "1.5x": 1.5, "2.0x": 2.0}
 SPEED_VAL_TO_SEG = {1.0: "1.0x", 1.2: "1.2x", 1.5: "1.5x", 2.0: "2.0x"}
@@ -27,6 +49,12 @@ VSUB_SEG_TO_MODE = {
     "AI Tiếng Việt": "vi_native",
     "File .SRT": "srt",
 }
+VSUB_MODEL_LABEL_TO_KEY = {
+    "Nhanh (base)": "base",
+    "Chuẩn (small)": "small",
+    "Siêu chuẩn (medium)": "medium",
+}
+VSUB_MODEL_KEY_TO_LABEL = {v: k for k, v in VSUB_MODEL_LABEL_TO_KEY.items()}
 VSUB_MODE_TO_SEG = {v: k for k, v in VSUB_SEG_TO_MODE.items()}
 
 
@@ -229,7 +257,7 @@ class CutMergeTab:
         tree_wrap = ctk.CTkFrame(card_camp, fg_color="#13151C", corner_radius=8)
         tree_wrap.pack(fill="both", expand=True, padx=12, pady=(0, 6))
 
-        cols = ("stt", "name", "dur", "audio")
+        cols = ("stt", "name", "dur", "role", "audio")
         self.tree_videos = ttk.Treeview(
             tree_wrap,
             columns=cols,
@@ -239,20 +267,75 @@ class CutMergeTab:
             style="CapCut.Treeview",
         )
         self.tree_videos.heading("stt", text="#")
-        self.tree_videos.heading("name", text="Video trong Chiến dịch (Kéo-thả đổi thứ tự)")
-        self.tree_videos.heading("dur", text="Thời lượng")
-        self.tree_videos.heading("audio", text="Tiếng gốc")
+        self.tree_videos.heading("name", text="Video (Kéo-thả đổi thứ tự)")
+        self.tree_videos.heading("dur", text="Dài")
+        self.tree_videos.heading("role", text="Vai trò Flow")
+        self.tree_videos.heading("audio", text="Tiếng")
 
-        self.tree_videos.column("stt", width=34, anchor="center", stretch=False)
-        self.tree_videos.column("name", width=225, anchor="w")
-        self.tree_videos.column("dur", width=70, anchor="center", stretch=False)
-        self.tree_videos.column("audio", width=78, anchor="center", stretch=False)
+        self.tree_videos.column("stt", width=30, anchor="center", stretch=False)
+        self.tree_videos.column("name", width=165, anchor="w")
+        self.tree_videos.column("dur", width=54, anchor="center", stretch=False)
+        self.tree_videos.column("role", width=86, anchor="center", stretch=False)
+        self.tree_videos.column("audio", width=66, anchor="center", stretch=False)
         self.tree_videos.pack(side="left", fill="both", expand=True, padx=2, pady=2)
 
         self.tree_videos.bind("<ButtonPress-1>", self._on_video_tree_press)
         self.tree_videos.bind("<B1-Motion>", self._on_video_tree_drag)
         self.tree_videos.bind("<ButtonRelease-1>", self._on_video_tree_release)
         self.tree_videos.bind("<Double-1>", self._on_video_tree_double_click)
+
+        # Thanh gán nhanh Vai trò Flow + nút AI Tự Phân Loại + chọn Kiểu Dàn Dựng
+        role_bar = ctk.CTkFrame(card_camp, fg_color="transparent")
+        role_bar.pack(fill="x", padx=12, pady=(0, 4))
+        self.opt_clip_role = ctk.CTkOptionMenu(
+            role_bar,
+            values=list(ROLE_KEY_TO_LABEL.values()),
+            width=110,
+            height=24,
+            fg_color="#252936",
+            button_color="#32384A",
+            font=ctk.CTkFont(size=11),
+            command=self._assign_role_to_selected_clips,
+        )
+        self.opt_clip_role.set("Tự động")
+        self.opt_clip_role.pack(side="left", padx=(0, 5))
+
+        self.btn_ai_classify = ctk.CTkButton(
+            role_bar,
+            text="🤖 AI Phân Loại",
+            width=106,
+            height=24,
+            corner_radius=6,
+            fg_color="#7C3AED",
+            hover_color="#6D28D9",
+            font=ctk.CTkFont(size=11, weight="bold"),
+            command=self.trigger_ai_classify_clips,
+        )
+        self.btn_ai_classify.pack(side="left", padx=(0, 5))
+
+        self.opt_flow_mode = ctk.CTkOptionMenu(
+            role_bar,
+            values=list(FLOW_MODE_LABEL_TO_KEY.keys()),
+            width=155,
+            height=24,
+            fg_color="#1E293B",
+            button_color="#334155",
+            font=ctk.CTkFont(size=11),
+            command=self._on_flow_mode_changed,
+        )
+        self.opt_flow_mode.set("🗣️ Người nói → Sản phẩm")
+        self.opt_flow_mode.pack(side="left", fill="x", expand=True, padx=(0, 5))
+
+        self.var_smart_flow = tk.BooleanVar(value=True)
+        ctk.CTkSwitch(
+            role_bar,
+            text="Flow",
+            variable=self.var_smart_flow,
+            progress_color="#10B981",
+            width=62,
+            font=ctk.CTkFont(size=11, weight="bold"),
+            command=self._auto_sync_custom_queue_item,
+        ).pack(side="right")
 
         # Nút chính: THÊM CHIẾN DỊCH VÀO HÀNG CHỜ (Luôn mở kể cả khi hàng chờ đang chạy!)
         foot_m = ctk.CTkFrame(card_camp, fg_color="transparent")
@@ -514,6 +597,35 @@ class CutMergeTab:
         return card
 
     def _build_right_inspector(self, parent):
+        # THẺ 0: FLOW MẪU (1-CLICK EDIT THEO FLOW)
+        c_flow = self._make_section_card(parent, "✨ Flow Edit Mẫu (1-Click Setup)")
+        fl_row = ctk.CTkFrame(c_flow, fg_color="transparent")
+        fl_row.pack(fill="x", padx=12, pady=(0, 10))
+
+        self.opt_flow_preset = ctk.CTkOptionMenu(
+            fl_row,
+            values=get_all_flow_preset_names(),
+            height=28,
+            fg_color="#13151C",
+            button_color="#2A2F3D",
+            font=ctk.CTkFont(size=11, weight="bold"),
+            command=self._on_select_flow_preset,
+        )
+        self.opt_flow_preset.set("Mặc định (Tùy chỉnh)")
+        self.opt_flow_preset.pack(side="left", fill="x", expand=True, padx=(0, 6))
+
+        ctk.CTkButton(
+            fl_row,
+            text="💾 Lưu Flow",
+            width=88,
+            height=28,
+            corner_radius=8,
+            fg_color="#2563EB",
+            hover_color="#1D4ED8",
+            font=ctk.CTkFont(size=11, weight="bold"),
+            command=self._save_current_as_flow_preset,
+        ).pack(side="right")
+
         # THẺ 1: TẮT TIẾNG TỪNG VIDEO
         c_mute = self._make_section_card(parent, "🔇 Tắt Tiếng Từng Video Trong Chiến Dịch")
 
@@ -688,7 +800,24 @@ class CutMergeTab:
             font=ctk.CTkFont(size=11),
         )
         self.seg_vsub_mode.pack(fill="x", padx=12, pady=(0, 6))
-        self.seg_vsub_mode.set("AI Dịch Việt")
+        self.seg_vsub_mode.set("AI Tiếng Việt")
+
+        s_ai_row = ctk.CTkFrame(c_sub, fg_color="transparent")
+        s_ai_row.pack(fill="x", padx=12, pady=(0, 6))
+        ctk.CTkLabel(
+            s_ai_row, text="Độ chuẩn AI:", font=ctk.CTkFont(size=11), text_color="#9CA3AF"
+        ).pack(side="left", padx=(0, 6))
+        self.opt_whisper_model = ctk.CTkOptionMenu(
+            s_ai_row,
+            values=list(VSUB_MODEL_LABEL_TO_KEY.keys()),
+            height=26,
+            fg_color="#13151C",
+            button_color="#2A2F3D",
+            font=ctk.CTkFont(size=11),
+            command=lambda _v: self._auto_sync_custom_queue_item(),
+        )
+        self.opt_whisper_model.set("Chuẩn (small)")
+        self.opt_whisper_model.pack(side="left", fill="x", expand=True)
 
         s_style = ctk.CTkFrame(c_sub, fg_color="transparent")
         s_style.pack(fill="x", padx=12, pady=(0, 10))
@@ -769,15 +898,33 @@ class CutMergeTab:
         # THẺ 4: LỌC KHOẢNG LẶNG, KHỬ ỒN & NHẠC NỀN
         c_aud = self._make_section_card(parent, "🎵 Xử Lý Âm Thanh & Nhạc Nền")
 
+        sil_top = ctk.CTkFrame(c_aud, fg_color="transparent")
+        sil_top.pack(fill="x", padx=12, pady=(0, 6))
         self.var_cut_silence = tk.BooleanVar(value=False)
         ctk.CTkSwitch(
-            c_aud,
-            text="Tự động cắt bỏ khoảng lặng khi nói (Jump-Cut)",
+            sil_top,
+            text="Cắt khoảng lặng",
             variable=self.var_cut_silence,
             progress_color="#00B4D8",
-            font=ctk.CTkFont(size=12),
+            font=ctk.CTkFont(size=12, weight="bold"),
             command=self._auto_sync_custom_queue_item,
-        ).pack(anchor="w", padx=12, pady=(0, 8))
+        ).pack(side="left")
+
+        self.seg_silence_level = ctk.CTkSegmentedButton(
+            sil_top,
+            values=["Vừa", "Sát", "Cực sát"],
+            command=lambda _v: self._auto_sync_custom_queue_item(),
+            fg_color="#13151C",
+            selected_color="#00B4D8",
+            selected_hover_color="#0096C7",
+            unselected_color="#13151C",
+            text_color="#F3F4F6",
+            height=26,
+            width=165,
+            font=ctk.CTkFont(size=11, weight="bold"),
+        )
+        self.seg_silence_level.pack(side="right")
+        self.seg_silence_level.set("Sát")
 
         d_row = ctk.CTkFrame(c_aud, fg_color="transparent")
         d_row.pack(fill="x", padx=12, pady=(0, 8))
@@ -899,7 +1046,7 @@ class CutMergeTab:
     # ==========================================================================
     # QUẢN LÝ VIDEO TRONG CHIẾN DỊCH ĐANG SOẠN & KÉO-THẢ THỨ TỰ
     # ==========================================================================
-    def _build_video_item(self, path, muted=False):
+    def _build_video_item(self, path, muted=False, role="auto"):
         if path not in self.media_cache:
             self.media_cache[path] = get_media_info(path)
         info = self.media_cache[path]
@@ -910,7 +1057,126 @@ class CutMergeTab:
             "dur_str": format_duration_mmss(info["duration"]),
             "has_audio": info["has_audio"],
             "muted": bool(muted),
+            "role": role,
         }
+
+    def _sort_clips_by_flow_mode(self):
+        if not self.video_items:
+            return
+        mode_key = FLOW_MODE_LABEL_TO_KEY.get(self.opt_flow_mode.get(), "speaker_first")
+        hooks = [c for c in self.video_items if c.get("role") == "hook"]
+        arolls = [c for c in self.video_items if c.get("role", "auto") in ("auto", "aroll")]
+        brolls = [c for c in self.video_items if c.get("role") == "broll"]
+        ctas = [c for c in self.video_items if c.get("role") == "cta"]
+
+        if mode_key == "product_first":
+            self.video_items = hooks + brolls + arolls + ctas
+        else:
+            self.video_items = hooks + arolls + brolls + ctas
+
+        self._refresh_video_trees()
+        if self.video_items:
+            f0 = self.video_items[0]
+            self.preview_panel.load_video_frame(f0["path"], f0["duration"], is_muted=f0["muted"])
+
+    def _on_flow_mode_changed(self, _val=None):
+        self._sort_clips_by_flow_mode()
+        self._auto_sync_custom_queue_item()
+
+    def trigger_ai_classify_clips(self, auto=False):
+        if not self.video_items:
+            if not auto:
+                return messagebox.showwarning("Chưa có video", "Hãy tải các video vào Khung 1 trước!")
+            return
+        if self.app.is_processing:
+            return
+        self.btn_ai_classify.configure(state="disabled", text="⏳ Đang phân tích...")
+
+        def _worker():
+            total = len(self.video_items)
+            n_aroll = 0
+            n_broll = 0
+            try:
+                for idx, it in enumerate(self.video_items):
+                    self.app.update_status(
+                        f"🤖 AI đang phân tích ({idx+1}/{total}): {it['name']}...", "#A78BFA"
+                    )
+                    role, _reason, self.app.whisper_cache = classify_video_clip(
+                        it["path"], whisper_cache=self.app.whisper_cache
+                    )
+                    it["role"] = role
+                    if role == "broll":
+                        it["muted"] = True
+                        n_broll += 1
+                    else:
+                        it["muted"] = False
+                        n_aroll += 1
+                    self.app.update_progress(((idx + 1) / total) * 100.0)
+
+                def _finish_ui():
+                    self._sort_clips_by_flow_mode()
+                    self._auto_sync_custom_queue_item()
+                    self.btn_ai_classify.configure(state="normal", text="🤖 AI Phân Loại")
+                    self.app.update_status(
+                        f"✅ Đã phân loại xong: {n_aroll} Người nói • {n_broll} Sản phẩm",
+                        "#10B981",
+                    )
+
+                self.app.root.after(0, _finish_ui)
+            except Exception as ex:
+                self.app.root.after(
+                    0,
+                    lambda: (
+                        self.btn_ai_classify.configure(state="normal", text="🤖 AI Phân Loại"),
+                        self.app.update_status(f"Lỗi phân loại: {ex}", "#EF4444"),
+                    ),
+                )
+
+        self.app.start_thread(_worker)
+
+    def _assign_role_to_selected_clips(self, role_label):
+        role_key = ROLE_LABEL_TO_KEY.get(role_label, "auto")
+        sel = [int(i) for i in self.tree_videos.selection()]
+        if not sel:
+            return
+        for idx in sel:
+            if 0 <= idx < len(self.video_items):
+                self.video_items[idx]["role"] = role_key
+                if role_key == "broll":
+                    self.video_items[idx]["muted"] = True
+        self._refresh_video_trees(keep_selected_idx=sel[0])
+        self._auto_sync_custom_queue_item()
+
+    def _on_select_flow_preset(self, preset_name):
+        pdata = get_flow_preset_data(preset_name)
+        if not pdata:
+            return
+        cur_snap = self._capture_ui_settings_snapshot()
+        # Trộn các trường từ Flow Mẫu vào snapshot hiện tại (giữ nguyên nguồn nhạc nếu mẫu không ghi đè)
+        for k in ("aspect_name", "speed", "smart_flow", "text_items"):
+            if k in pdata:
+                cur_snap[k] = copy.deepcopy(pdata[k])
+        for section in ("silence", "denoise", "merge_opts", "vietsub", "bgm"):
+            if section in pdata and isinstance(pdata[section], dict):
+                cur_snap[section].update(copy.deepcopy(pdata[section]))
+        self._apply_settings_snapshot_to_ui(cur_snap, clips_list=None)
+        self.app.update_status(f"Đã áp dụng Flow Mẫu: {preset_name}", "#10B981")
+        self._auto_sync_custom_queue_item()
+
+    def _save_current_as_flow_preset(self):
+        dlg = ctk.CTkInputDialog(
+            text="Nhập tên cho Flow Mẫu mới (VD: Flow Gốm TikTok):",
+            title="💾 Lưu Flow Edit Mẫu",
+        )
+        name = dlg.get_input()
+        if not name or not name.strip():
+            return
+        name = name.strip()
+        snap = self._capture_ui_settings_snapshot()
+        save_user_flow_preset(name, snap)
+        self.opt_flow_preset.configure(values=get_all_flow_preset_names())
+        self.opt_flow_preset.set(name)
+        self.app.update_status(f"Đã lưu Flow Mẫu '{name}' thành công!", "#10B981")
 
     def _refresh_video_trees(self, keep_selected_idx=None):
         self.tree_videos.delete(*self.tree_videos.get_children())
@@ -920,12 +1186,13 @@ class CutMergeTab:
         for idx, it in enumerate(self.video_items):
             iid = str(idx)
             total_dur += it["duration"]
-            aud_txt = "🔇 Đã tắt" if it["muted"] else ("🔊 Bật" if it["has_audio"] else "Không tiếng")
+            aud_txt = "🔇 Tắt" if it["muted"] else ("🔊 Bật" if it["has_audio"] else "Không")
+            role_txt = ROLE_KEY_TO_LABEL.get(it.get("role", "auto"), "Tự động")
             self.tree_videos.insert(
                 "",
                 tk.END,
                 iid=iid,
-                values=(f"{idx+1:02d}", it["name"], it["dur_str"], aud_txt),
+                values=(f"{idx+1:02d}", it["name"], it["dur_str"], role_txt, aud_txt),
             )
             chk_txt = "☑ 🔇 Đã tắt tiếng" if it["muted"] else "☐ 🔊 Đang bật"
             self.tree_mute.insert(
@@ -970,6 +1237,8 @@ class CutMergeTab:
         if was_empty and self.video_items:
             f0 = self.video_items[0]
             self.preview_panel.load_video_frame(f0["path"], f0["duration"], is_muted=f0["muted"])
+        if self.var_smart_flow.get() and not self.app.is_processing:
+            self.trigger_ai_classify_clips(auto=True)
 
     def add_video_folder(self):
         folder = filedialog.askdirectory(title="Chọn thư mục video cho Chiến dịch hiện tại")
@@ -989,6 +1258,8 @@ class CutMergeTab:
         if was_empty and self.video_items:
             f0 = self.video_items[0]
             self.preview_panel.load_video_frame(f0["path"], f0["duration"], is_muted=f0["muted"])
+        if self.var_smart_flow.get() and not self.app.is_processing:
+            self.trigger_ai_classify_clips(auto=True)
 
     def _on_video_tree_press(self, event):
         row_id = self.tree_videos.identify_row(event.y)
@@ -1187,7 +1458,9 @@ class CutMergeTab:
                     srt_out, self.app.whisper_cache = generate_vietsub_srt(
                         target_vid,
                         mode=ai_m,
-                        model_name="base",
+                        model_name=VSUB_MODEL_LABEL_TO_KEY.get(
+                            self.opt_whisper_model.get(), "small"
+                        ),
                         whisper_cache=self.app.whisper_cache,
                         status_cb=self.app.update_status,
                     )
@@ -1288,7 +1561,9 @@ class CutMergeTab:
                 "source": "srt" if vmode == "srt" else "ai",
                 "ai_mode": "vi_native" if vmode == "vi_native" else "auto_translate",
                 "vmode_raw": vmode,
-                "whisper_model": "base",
+                "whisper_model": VSUB_MODEL_LABEL_TO_KEY.get(
+                    self.opt_whisper_model.get(), "small"
+                ),
                 "srt_text": self.custom_srt_text,
                 "fontsize_pct": round(float(self.slider_sub_size.get()), 1),
                 "color_name": self.opt_sub_color.get(),
@@ -1297,10 +1572,13 @@ class CutMergeTab:
             },
             "silence": {
                 "enabled": bool(self.var_cut_silence.get()),
-                "noise_db": -35.0,
-                "min_silence_sec": 0.45,
-                "padding_sec": 0.12,
+                "level": self.seg_silence_level.get(),
+                **SILENCE_PRESETS.get(self.seg_silence_level.get(), SILENCE_PRESETS["Sát"]),
             },
+            "smart_flow": bool(self.var_smart_flow.get()),
+            "smart_flow_mode": FLOW_MODE_LABEL_TO_KEY.get(
+                self.opt_flow_mode.get(), "speaker_first"
+            ),
             "denoise": {
                 "enabled": bool(self.var_denoise_on.get()),
                 "level": DENOISE_SEG_TO_KEY.get(self.seg_denoise.get(), "medium"),
@@ -1335,7 +1613,9 @@ class CutMergeTab:
 
             if clips_list is not None:
                 self.video_items = [
-                    self._build_video_item(c["path"], muted=c.get("muted", False))
+                    self._build_video_item(
+                        c["path"], muted=c.get("muted", False), role=c.get("role", "auto")
+                    )
                     for c in clips_list
                     if os.path.exists(c["path"])
                 ]
@@ -1359,7 +1639,10 @@ class CutMergeTab:
             vs = snap.get("vietsub", {})
             self.var_vsub_enable.set(bool(vs.get("enabled", False)))
             self.seg_vsub_mode.set(
-                VSUB_MODE_TO_SEG.get(vs.get("vmode_raw", "auto_translate"), "AI Dịch Việt")
+                VSUB_MODE_TO_SEG.get(vs.get("vmode_raw", "vi_native"), "AI Tiếng Việt")
+            )
+            self.opt_whisper_model.set(
+                VSUB_MODEL_KEY_TO_LABEL.get(vs.get("whisper_model", "small"), "Chuẩn (small)")
             )
             self.custom_srt_text = vs.get("srt_text", "")
             self.slider_sub_size.set(float(vs.get("fontsize_pct", 3.8)))
@@ -1368,6 +1651,15 @@ class CutMergeTab:
 
             sil = snap.get("silence", {})
             self.var_cut_silence.set(bool(sil.get("enabled", False)))
+            sil_lvl = sil.get("level", "Sát")
+            if sil_lvl in SILENCE_PRESETS:
+                self.seg_silence_level.set(sil_lvl)
+            self.var_smart_flow.set(bool(snap.get("smart_flow", True)))
+            self.opt_flow_mode.set(
+                FLOW_MODE_KEY_TO_LABEL.get(
+                    snap.get("smart_flow_mode", "speaker_first"), "🗣️ Người nói → Sản phẩm"
+                )
+            )
 
             den = snap.get("denoise", {})
             self.var_denoise_on.set(bool(den.get("enabled", False)))
@@ -1429,7 +1721,10 @@ class CutMergeTab:
             )
 
         snap = self._capture_ui_settings_snapshot()
-        clips = [{"path": it["path"], "muted": it["muted"]} for it in self.video_items]
+        clips = [
+            {"path": it["path"], "muted": it["muted"], "role": it.get("role", "auto")}
+            for it in self.video_items
+        ]
         total_dur = sum(it["duration"] for it in self.video_items)
         dur_str = format_duration_mmss(total_dur)
 
@@ -1575,7 +1870,8 @@ class CutMergeTab:
             self.render_queue[idx]["config"] = self._capture_ui_settings_snapshot()
             if self.video_items:
                 self.render_queue[idx]["clips"] = [
-                    {"path": it["path"], "muted": it["muted"]} for it in self.video_items
+                    {"path": it["path"], "muted": it["muted"], "role": it.get("role", "auto")}
+                    for it in self.video_items
                 ]
 
     def _auto_sync_custom_queue_item(self, *_args):
@@ -1661,6 +1957,8 @@ class CutMergeTab:
             "text_items": snap["text_items"],
             "vietsub": snap["vietsub"],
             "silence": snap["silence"],
+            "smart_flow": snap.get("smart_flow", True),
+            "smart_flow_mode": snap.get("smart_flow_mode", "speaker_first"),
             "denoise": snap["denoise"],
             "bgm": bgm_cfg,
             "merge_opts": snap["merge_opts"],
@@ -1861,7 +2159,10 @@ class CutMergeTab:
 
         self.preview_panel.stop_playback()
         snap = self._capture_ui_settings_snapshot()
-        clips = [{"path": it["path"], "muted": it["muted"]} for it in self.video_items]
+        clips = [
+            {"path": it["path"], "muted": it["muted"], "role": it.get("role", "auto")}
+            for it in self.video_items
+        ]
         jtype = "merge" if len(clips) > 1 else "single"
         jtitle = self.ent_campaign_name.get().strip() or "ChienDich"
 

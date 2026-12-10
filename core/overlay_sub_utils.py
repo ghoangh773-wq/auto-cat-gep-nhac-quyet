@@ -246,9 +246,14 @@ def generate_vietsub_srt(
         whisper_cache = {}
 
     if model_name not in whisper_cache:
+        import torch
+        device = "cuda" if torch.cuda.is_available() else "cpu"
+        if device == "cpu":
+            torch.set_num_threads(os.cpu_count() or 4)
         if status_cb:
-            status_cb(f"Đang nạp model AI Whisper ({model_name}) vào RAM...", "orange")
-        whisper_cache[model_name] = whisper.load_model(model_name)
+            dev_lbl = "GPU CUDA" if device == "cuda" else "CPU"
+            status_cb(f"Đang nạp model AI Whisper ({model_name} - {dev_lbl})...", "orange")
+        whisper_cache[model_name] = whisper.load_model(model_name, device=device)
 
     model = whisper_cache[model_name]
     uid = generate_uid()
@@ -284,12 +289,30 @@ def generate_vietsub_srt(
             return "", whisper_cache
 
         if status_cb:
-            status_cb("AI Whisper đang nhận diện lời thoại...", "orange")
+            status_cb(f"AI Whisper ({model_name}) đang nhận diện lời thoại...", "orange")
 
+        vi_prompt = (
+            "Xin chào, đây là video giới thiệu sản phẩm bằng tiếng Việt chuẩn có dấu, "
+            "câu văn tự nhiên, rõ ràng, đúng chính tả."
+        )
         if mode == "vi_native":
-            result = model.transcribe(wav_path, language="vi", word_timestamps=True)
+            result = model.transcribe(
+                wav_path,
+                language="vi",
+                word_timestamps=True,
+                initial_prompt=vi_prompt,
+                temperature=0.0,
+                beam_size=1,
+                condition_on_previous_text=False,
+            )
         else:
-            result = model.transcribe(wav_path, word_timestamps=True)
+            result = model.transcribe(
+                wav_path,
+                word_timestamps=True,
+                temperature=0.0,
+                beam_size=1,
+                condition_on_previous_text=False,
+            )
 
         detected_lang = result.get("language", "")
         segments = result.get("segments", [])
