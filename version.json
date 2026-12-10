@@ -1,5 +1,5 @@
 {
   "version": "2.6.0",
   "changelog": "Phiên bản v2.6.0:\n- Sửa triệt để lỗi xoay ngang / sai khung hình 9:16, 1:1, 16:9 (xóa displaymatrix & ép pixel vuông SAR 1:1)\n- Sửa lỗi hiệu ứng chuyển cảnh (xfade) không áp dụng khi ghép nhiều video\n- Ẩn hoàn toàn cửa sổ đen (CMD) khi chạy FFmpeg & AI Whisper trên Windows\n- Việt Sub cuốn chiếu từng cụm ngắn (4-6 từ), không che mất video\n- Thêm tốc độ video 1.0x | 1.2x | 1.5x | 2.0x, thanh % tiến độ & tự động bỏ qua lỗi hàng chờ",
-  "download_url": "https://github.com/ghoangh773-wq/auto-cat-gep-nhac-quyet/archive/refs/heads/main.zip"
+  "download_url": "https://github.com/ghoangh773-wq/auto-cat-gep-nhac-quyet/releases/download/v2.6.0/AutoVideoEditorPro_v2.6.0.zip"
 }
