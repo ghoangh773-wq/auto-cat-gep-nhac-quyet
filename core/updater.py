@@ -170,7 +170,22 @@ def download_and_apply_update(download_url, progress_cb=None):
             for fname in files:
                 if fname == "update_config.json":
                     continue
-                shutil.copy2(os.path.join(root_dir, fname), os.path.join(dst_dir, fname))
+                src_file = os.path.join(root_dir, fname)
+                dst_file = os.path.join(dst_dir, fname)
+                try:
+                    shutil.copy2(src_file, dst_file)
+                except PermissionError:
+                    old_file = dst_file + ".old"
+                    try:
+                        if os.path.exists(old_file):
+                            os.remove(old_file)
+                    except Exception:
+                        pass
+                    try:
+                        os.rename(dst_file, old_file)
+                        shutil.copy2(src_file, dst_file)
+                    except Exception:
+                        pass
 
         if progress_cb:
             progress_cb(100.0)
