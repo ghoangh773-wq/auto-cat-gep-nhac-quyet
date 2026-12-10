@@ -2,9 +2,18 @@ import json
 import os
 import re
 import shutil
+import ssl
 import sys
 import urllib.request
 import zipfile
+
+
+def _get_ssl_context():
+    try:
+        import certifi
+        return ssl.create_default_context(cafile=certifi.where())
+    except Exception:
+        return ssl._create_unverified_context()
 
 from core.ffmpeg_utils import generate_uid, safe_cleanup, t_file
 
@@ -58,7 +67,7 @@ def _fetch_json_from_source(source):
         source,
         headers={"User-Agent": f"AutoVideoEditorPro/{APP_VERSION}"},
     )
-    with urllib.request.urlopen(req, timeout=8) as resp:
+    with urllib.request.urlopen(req, timeout=8, context=_get_ssl_context()) as resp:
         raw = resp.read().decode("utf-8-sig")
     return json.loads(raw)
 
@@ -135,7 +144,7 @@ def download_and_apply_update(download_url, progress_cb=None):
                 download_url,
                 headers={"User-Agent": f"AutoVideoEditorPro/{APP_VERSION}"},
             )
-            with urllib.request.urlopen(req, timeout=30) as resp:
+            with urllib.request.urlopen(req, timeout=30, context=_get_ssl_context()) as resp:
                 total = int(resp.headers.get("Content-Length") or 0)
                 downloaded = 0
                 with open(zip_path, "wb") as out_f:
