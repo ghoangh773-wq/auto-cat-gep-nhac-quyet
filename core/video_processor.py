@@ -314,7 +314,7 @@ def render_clip_to_layout(
     # Luôn vẽ video lên nền canvas mới (color=... + overlay) để loại bỏ hoàn toàn side_data displaymatrix xoay ngang của file .MOV
     fc_parts = [
         f"color=c={bg_color_hex}:s={canvas_w}x{canvas_h}:r={target_fps}[bg]",
-        f"[0:v]{pts_filter}scale={scaled_w}:{scaled_h},fps={target_fps}[sv]",
+        f"[0:v]{pts_filter}scale={scaled_w}:{scaled_h},setsar=1,fps={target_fps}[sv]",
         f"[bg][sv]overlay=x={x}:y={y}:shortest=1[v_base]",
     ]
 
