@@ -55,17 +55,38 @@ def save_update_config(cfg):
 
 
 def _fetch_json_from_source(source):
+    import time
+
     source = str(source).strip()
     if os.path.exists(source):
         with open(source, "r", encoding="utf-8-sig") as f:
             return json.load(f)
-    req = urllib.request.Request(
-        source,
-        headers={"User-Agent": f"AutoVideoEditorPro/{APP_VERSION}"},
-    )
-    with urllib.request.urlopen(req, timeout=8, context=_get_ssl_context()) as resp:
-        raw = resp.read().decode("utf-8-sig")
-    return json.loads(raw)
+
+    headers = {
+        "User-Agent": f"AutoVideoEditorPro/{APP_VERSION}",
+        "Connection": "close",
+    }
+    last_err = None
+    for attempt in range(3):
+        try:
+            try:
+                import requests
+                import urllib3
+
+                urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
+                r = requests.get(source, headers=headers, timeout=15, verify=False)
+                r.raise_for_status()
+                return r.json()
+            except ImportError:
+                req = urllib.request.Request(source, headers=headers)
+                with urllib.request.urlopen(req, timeout=15, context=_get_ssl_context()) as resp:
+                    raw = resp.read().decode("utf-8-sig")
+                return json.loads(raw)
+        except Exception as ex:
+            last_err = ex
+            if attempt < 2:
+                time.sleep(1.0)
+    raise last_err
 
 
 def check_for_updates(custom_url=None):
@@ -136,22 +157,56 @@ def download_and_apply_update(download_url, progress_cb=None):
             if progress_cb:
                 progress_cb(50.0)
         else:
-            req = urllib.request.Request(
-                download_url,
-                headers={"User-Agent": f"AutoVideoEditorPro/{APP_VERSION}"},
-            )
-            with urllib.request.urlopen(req, timeout=30, context=_get_ssl_context()) as resp:
-                total = int(resp.headers.get("Content-Length") or 0)
-                downloaded = 0
-                with open(zip_path, "wb") as out_f:
-                    while True:
-                        chunk = resp.read(65536)
-                        if not chunk:
-                            break
-                        out_f.write(chunk)
-                        downloaded += len(chunk)
-                        if progress_cb and total > 0:
-                            progress_cb(min(70.0, (downloaded / total) * 70.0))
+            import time
+
+            headers = {
+                "User-Agent": f"AutoVideoEditorPro/{APP_VERSION}",
+                "Connection": "close",
+            }
+            last_err = None
+            for attempt in range(3):
+                try:
+                    try:
+                        import requests
+                        import urllib3
+
+                        urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
+                        with requests.get(
+                            download_url, headers=headers, stream=True, timeout=60, verify=False
+                        ) as r:
+                            r.raise_for_status()
+                            total = int(r.headers.get("Content-Length") or 0)
+                            downloaded = 0
+                            with open(zip_path, "wb") as out_f:
+                                for chunk in r.iter_content(chunk_size=131072):
+                                    if not chunk:
+                                        continue
+                                    out_f.write(chunk)
+                                    downloaded += len(chunk)
+                                    if progress_cb and total > 0:
+                                        progress_cb(min(70.0, (downloaded / total) * 70.0))
+                    except ImportError:
+                        req = urllib.request.Request(download_url, headers=headers)
+                        with urllib.request.urlopen(req, timeout=60, context=_get_ssl_context()) as resp:
+                            total = int(resp.headers.get("Content-Length") or 0)
+                            downloaded = 0
+                            with open(zip_path, "wb") as out_f:
+                                while True:
+                                    chunk = resp.read(131072)
+                                    if not chunk:
+                                        break
+                                    out_f.write(chunk)
+                                    downloaded += len(chunk)
+                                    if progress_cb and total > 0:
+                                        progress_cb(min(70.0, (downloaded / total) * 70.0))
+                    last_err = None
+                    break
+                except Exception as ex:
+                    last_err = ex
+                    if attempt < 2:
+                        time.sleep(1.5)
+            if last_err is not None:
+                raise last_err
 
         os.makedirs(extract_dir, exist_ok=True)
         with zipfile.ZipFile(zip_path, "r") as zf:
