@@ -209,12 +209,17 @@ def download_and_apply_update(download_url, progress_cb=None):
                 raise last_err
 
         if progress_cb:
-            progress_cb(75.0)
+            progress_cb(71.0)
         os.makedirs(extract_dir, exist_ok=True)
         with zipfile.ZipFile(zip_path, "r") as zf:
-            zf.extractall(extract_dir)
+            members = zf.infolist()
+            total_m = max(1, len(members))
+            for idx_m, member in enumerate(members):
+                zf.extract(member, extract_dir)
+                if progress_cb and (idx_m % 25 == 0 or idx_m == total_m - 1):
+                    progress_cb(71.0 + ((idx_m + 1) / total_m) * 14.0)
         if progress_cb:
-            progress_cb(88.0)
+            progress_cb(85.0)
 
         # Nếu zip có 1 thư mục gốc bọc ngoài (như GitHub zipball) thì đi vào thư mục đó
         entries = os.listdir(extract_dir)
@@ -222,6 +227,7 @@ def download_and_apply_update(download_url, progress_cb=None):
         if len(entries) == 1 and os.path.isdir(os.path.join(extract_dir, entries[0])):
             src_root = os.path.join(extract_dir, entries[0])
 
+        all_files = []
         for root_dir, _, files in os.walk(src_root):
             rel_dir = os.path.relpath(root_dir, src_root)
             dst_dir = APP_DIR if rel_dir == "." else os.path.join(APP_DIR, rel_dir)
@@ -229,22 +235,26 @@ def download_and_apply_update(download_url, progress_cb=None):
             for fname in files:
                 if fname == "update_config.json":
                     continue
-                src_file = os.path.join(root_dir, fname)
-                dst_file = os.path.join(dst_dir, fname)
+                all_files.append((os.path.join(root_dir, fname), os.path.join(dst_dir, fname)))
+
+        total_f = max(1, len(all_files))
+        for idx_f, (src_file, dst_file) in enumerate(all_files):
+            try:
+                shutil.copy2(src_file, dst_file)
+            except PermissionError:
+                old_file = dst_file + ".old"
                 try:
+                    if os.path.exists(old_file):
+                        os.remove(old_file)
+                except Exception:
+                    pass
+                try:
+                    os.rename(dst_file, old_file)
                     shutil.copy2(src_file, dst_file)
-                except PermissionError:
-                    old_file = dst_file + ".old"
-                    try:
-                        if os.path.exists(old_file):
-                            os.remove(old_file)
-                    except Exception:
-                        pass
-                    try:
-                        os.rename(dst_file, old_file)
-                        shutil.copy2(src_file, dst_file)
-                    except Exception:
-                        pass
+                except Exception:
+                    pass
+            if progress_cb and (idx_f % 25 == 0 or idx_f == total_f - 1):
+                progress_cb(85.0 + ((idx_f + 1) / total_f) * 14.0)
 
         if progress_cb:
             progress_cb(100.0)
