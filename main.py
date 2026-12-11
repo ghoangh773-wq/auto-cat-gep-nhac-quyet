@@ -226,7 +226,8 @@ class VideoEditorApp:
             return
         win = ctk.CTkToplevel(self.root)
         win.title("🔔 Có Bản Cập Nhật Mới")
-        win.geometry("500x360")
+        win.geometry("540x430")
+        win.minsize(480, 380)
         win.configure(fg_color="#14161C")
         win.transient(self.root)
         win.lift()
@@ -245,6 +246,21 @@ class VideoEditorApp:
             text_color="#9CA3AF",
         ).pack(anchor="w", padx=18, pady=(0, 8))
 
+        btn_row = ctk.CTkFrame(win, fg_color="transparent")
+        btn_row.pack(side="bottom", fill="x", padx=18, pady=(4, 14))
+
+        pbar = ctk.CTkProgressBar(win, height=10, fg_color="#252936", progress_color="#10B981")
+        pbar.set(0)
+        pbar.pack(side="bottom", fill="x", padx=18, pady=(2, 8))
+
+        lbl_dl_status = ctk.CTkLabel(
+            win,
+            text="Sẵn sàng cập nhật",
+            font=ctk.CTkFont(size=11),
+            text_color="#9CA3AF",
+        )
+        lbl_dl_status.pack(side="bottom", anchor="w", padx=18, pady=(4, 2))
+
         tb = ctk.CTkTextbox(
             win,
             fg_color="#0D0F13",
@@ -256,21 +272,6 @@ class VideoEditorApp:
         tb.insert("1.0", info.get("changelog", ""))
         tb.configure(state="disabled")
 
-        lbl_dl_status = ctk.CTkLabel(
-            win,
-            text="Sẵn sàng cập nhật",
-            font=ctk.CTkFont(size=11),
-            text_color="#9CA3AF",
-        )
-        lbl_dl_status.pack(anchor="w", padx=18, pady=(2, 2))
-
-        pbar = ctk.CTkProgressBar(win, height=10, fg_color="#252936", progress_color="#10B981")
-        pbar.set(0)
-        pbar.pack(fill="x", padx=18, pady=(0, 8))
-
-        btn_row = ctk.CTkFrame(win, fg_color="transparent")
-        btn_row.pack(fill="x", padx=18, pady=(0, 14))
-
         def _do_update():
             dl_url = info.get("download_url", "")
             if not dl_url:
@@ -278,6 +279,7 @@ class VideoEditorApp:
                     "Thiếu file tải", "Manifest chưa cung cấp 'download_url' (.zip)!", parent=win
                 )
             btn_now.configure(state="disabled", text="Đang tải & cập nhật...")
+            lbl_dl_status.configure(text="⏳ Đang kết nối máy chủ GitHub...", text_color="#38BDF8")
 
             def _dl():
                 try:

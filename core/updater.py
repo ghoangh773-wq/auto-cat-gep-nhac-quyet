@@ -208,9 +208,13 @@ def download_and_apply_update(download_url, progress_cb=None):
             if last_err is not None:
                 raise last_err
 
+        if progress_cb:
+            progress_cb(75.0)
         os.makedirs(extract_dir, exist_ok=True)
         with zipfile.ZipFile(zip_path, "r") as zf:
             zf.extractall(extract_dir)
+        if progress_cb:
+            progress_cb(88.0)
 
         # Nếu zip có 1 thư mục gốc bọc ngoài (như GitHub zipball) thì đi vào thư mục đó
         entries = os.listdir(extract_dir)
